@@ -121,6 +121,46 @@ export const notesInGroup = (group, annotations) =>
   annotations.filter((a) => a.type === 'note' && a !== group && centreInside(a, group));
 export const GROUP_ORDER = ['blue', 'green', 'amber', 'purple'];
 
+// A group's name. Zoomed out it keeps its on-screen size (13 px), so it stays
+// readable however far out you go. A table's name is in world units (14 px at
+// 100%), so it grows as you zoom in; the group's name never gets smaller on
+// screen than that: it stays 1.2 times a table name's on-screen size.
+export const GROUP_LABEL_PX = 13;         // screen px, zoomed out
+export const TABLE_NAME_FONT = 14;        // world px (the renderer's table header font)
+export const GROUP_LABEL_OVER_TABLE = 1.2;
+
+// The group name's font size on screen (px) at this zoom.
+export const groupLabelPx = (scale = 1) =>
+  Math.max(GROUP_LABEL_PX, TABLE_NAME_FONT * GROUP_LABEL_OVER_TABLE * scale);
+
+// The name's strip at this zoom, in screen px: font size, left padding, the
+// text's middle (down from the box top) and the strip's height, which is also
+// the height of the name's hit area. Zoomed out it is the old 13 px name, 10 px
+// in, centred in a 32 px strip; a bigger name grows it in step.
+export function groupLabelMetrics(scale = 1) {
+  const font = groupLabelPx(scale);
+  const mid = font + 3;
+  return { font, pad: (10 * font) / GROUP_LABEL_PX, mid, height: mid * 2 };
+}
+
+// The chip behind a group's name (world units), for a name `textWidth` world
+// units wide at this zoom. It is drawn only where a sticky note lies under the
+// name, so the name, drawn above the notes, stays readable on them.
+export function groupLabelChip(group, textWidth, scale = 1) {
+  const m = groupLabelMetrics(scale);
+  const font = m.font / scale, pad = m.pad / scale;
+  return {
+    x: group.x + pad / 2, y: group.y + m.mid / scale - font * 0.7,
+    w: textWidth + pad, h: font * 1.4,
+  };
+}
+
+// Whether a sticky note lies under a rectangle (world units).
+export const noteUnder = (rect, annotations) => annotations.some((n) => n.type === 'note'
+  && n.x < rect.x + rect.w && n.x + n.w > rect.x && n.y < rect.y + rect.h && n.y + n.h > rect.y);
+
+
+
 // A group (or note) can also use any colour, stored as a hex code like "#e05a9b".
 export const isHexColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 

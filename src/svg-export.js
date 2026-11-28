@@ -1,6 +1,6 @@
 // Build a standalone SVG string of the current diagram (vector, theme-aware).
 import { THEMES, columnY, ROW_H, HEADER_H } from './renderer.js';
-import { groupColor, noteColors, NOTE_FONT, NOTE_PAD, NOTE_HEADER, noteTextLayout } from './annotations.js';
+import { groupColor, noteColors, NOTE_FONT, NOTE_PAD, NOTE_HEADER, noteTextLayout, groupLabelMetrics, groupLabelChip, noteUnder } from './annotations.js';
 import { relationCardinality } from './cardinality.js';
 import { routeEdges } from './edge-routing.js';
 import { pathStillFits, elbowPath, pathJumps, JUMP_RADIUS, separateOverlaps } from './orthogonal-router.js';
@@ -76,12 +76,11 @@ export function exportSVG(model, themeName, annotations = [], hidden = null, edg
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(W)}" height="${Math.ceil(H)}" viewBox="${x0} ${y0} ${W} ${H}" font-family="ui-sans-serif, system-ui, sans-serif">`);
   parts.push(`<rect x="${x0}" y="${y0}" width="${W}" height="${H}" fill="${theme.bg}"/>`);
 
-  // group boxes (behind everything)
+  // group boxes (behind everything; their names are drawn last, on top)
   for (const a of annotations) {
     if (a.type !== 'group') continue;
     const color = groupColor(a.color);
     parts.push(`<rect x="${a.x}" y="${a.y}" width="${a.w}" height="${a.h}" rx="12" fill="${hexA(color, 0.08)}" stroke="${hexA(color, 0.7)}" stroke-width="1.5"/>`);
-    if (a.text) parts.push(`<text x="${a.x + 10}" y="${a.y + 16}" dominant-baseline="middle" font-weight="600" font-size="13" fill="${color}">${esc(a.text)}</text>`);
   }
 
   // edges
@@ -170,6 +169,22 @@ export function exportSVG(model, themeName, annotations = [], hidden = null, edg
       const tspans = lines.map((ln) => `<tspan x="${ln.x}" y="${ln.y + NOTE_FONT - 1}">${esc(ln.text)}</tspan>`).join('');
       parts.push(`<text font-size="${NOTE_FONT}" fill="${c.text}">${tspans}</text>`);
     }
+  }
+
+  // group names (front, above the notes), sized as on the canvas at 100%:
+  // a little bigger than a table's name. Where a note lies under a name, the
+  // name sits on a chip in the group's colours so it stays readable.
+  const m = groupLabelMetrics(1), r2 = (v) => Math.round(v * 100) / 100;
+  for (const a of annotations) {
+    if (a.type !== 'group' || !a.text) continue;
+    const color = groupColor(a.color);
+    const chip = groupLabelChip(a, Math.min(a.w - m.pad * 2, a.text.length * m.font * 0.6), 1);
+    if (noteUnder(chip, annotations)) {
+      const box = `x="${r2(chip.x)}" y="${r2(chip.y)}" width="${r2(chip.w)}" height="${r2(chip.h)}" rx="${r2(chip.h * 0.3)}"`;
+      parts.push(`<rect class="group-label-chip" ${box} fill="${theme.bg}"/>`);
+      parts.push(`<rect ${box} fill="${hexA(color, 0.08)}" stroke="${hexA(color, 0.7)}" stroke-width="1"/>`);
+    }
+    parts.push(`<text class="group-label" x="${r2(a.x + m.pad)}" y="${r2(a.y + m.mid)}" dominant-baseline="middle" font-weight="600" font-size="${r2(m.font)}" fill="${color}">${esc(a.text)}</text>`);
   }
 
   parts.push('</svg>');

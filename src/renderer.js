@@ -4,6 +4,7 @@
 // are culled. This keeps hundreds of tables smooth.
 
 const FONT_STACK = "13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+// 14 px: TABLE_NAME_FONT in annotations.js (group names are sized from it)
 const HEADER_FONT = "600 14px ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
 const TYPE_FONT = "12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 

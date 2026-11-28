@@ -58,7 +58,10 @@ Details are in [MCP](#mcp) below.
   tables packed below it (the box grows to fit). The spacing of
   straight lines (between lines, from group edges, around tables) is set
   through the MCP server and saved with the diagram.
-- **Groups**: the group name is always drawn on top. A group moves only when you
+- **Groups**: the group name is always drawn on top, above tables, lines and
+  sticky notes (the box itself stays behind them). Zoomed out it keeps its
+  on-screen size so it stays readable; zoomed in it is never smaller than a
+  table's name (a little bigger, about 1.2×). A group moves only when you
   drag its name, and its tables and sticky notes move with it (those whose
   centre is inside the box). The fifth colour dot opens a picker for any hex
   colour.

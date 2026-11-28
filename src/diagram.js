@@ -2,7 +2,7 @@
 // the render loop, edge routing and export. Renders only when dirty and only
 // what is on screen.
 import { THEMES, rasterizeTable, columnY, measureTable, ROW_H, HEADER_H } from './renderer.js';
-import { GROUP_COLORS, NOTE_ORDER, GROUP_ORDER, makeAnnotation, groupColor, isHexColor, NOTE_FONT, NOTE_LINE, NOTE_PAD, NOTE_HEADER, NOTE_FONT_CSS, noteTextLayout, noteTextAsBars, noteColors, onNoteHeader, notesInGroup } from './annotations.js';
+import { GROUP_COLORS, NOTE_ORDER, GROUP_ORDER, makeAnnotation, groupColor, isHexColor, NOTE_FONT, NOTE_LINE, NOTE_PAD, NOTE_HEADER, NOTE_FONT_CSS, noteTextLayout, noteTextAsBars, noteColors, onNoteHeader, notesInGroup, groupLabelMetrics, groupLabelChip, noteUnder } from './annotations.js';
 import { relationCardinality } from './cardinality.js';
 import { columnLines, countColumns } from './columns.js';
 import { inferLinks as inferLinksCore } from './infer-links.js';
@@ -10,8 +10,7 @@ import { routeEdges, edgeMidpoint, anchorForPoint } from './edge-routing.js';
 import { countCrossings, pathStillFits, pathJumps, pathMidpoint, pathDistance, JUMP_RADIUS, elbowPath, pathUnderTables, separateOverlaps, routeMoved, moveSegment, nearestSegment, followMove, sideFacesAway } from './orthogonal-router.js';
 
 const GROUP_LABEL_FAMILY = 'ui-sans-serif, system-ui, sans-serif';
-const GROUP_LABEL_FONT = `600 13px ${GROUP_LABEL_FAMILY}`;
-const GROUP_LABEL_H = 32;      // screen px: the strip that holds a group's name
+const groupLabelFont = (px) => `600 ${px}px ${GROUP_LABEL_FAMILY}`;
 const GROUP_LABEL_MIN_W = 80;  // screen px: keeps short or empty names grabbable
 const SEARCH_MIN_SCALE = 0.7;  // zoom used to show a search result that is too small to read
 const SEARCH_MARK_COLOR = '#f5b14a';
@@ -352,11 +351,11 @@ export class Diagram {
     this._drawLinkedColumns();
     this._drawSearchMark();
 
-    // group names above the edges and tables
-    for (const a of this.annotations) if (a.type === 'group') this._drawGroupLabel(a, cull);
-
     // sticky notes on top of tables
     for (const a of this.annotations) if (a.type === 'note') this._drawNote(a, cull);
+
+    // group names above the edges, tables and sticky notes (the boxes stay behind)
+    for (const a of this.annotations) if (a.type === 'group') this._drawGroupLabel(a, cull);
 
     this._drawEdgeHandle();
 
@@ -431,17 +430,33 @@ export class Diagram {
     ctx.restore();
   }
 
-  // Drawn after the edges and tables so the name is never covered by them.
+  // Drawn after the edges, tables and sticky notes so the name is never
+  // covered by them. Its size: see groupLabelMetrics (never smaller on screen
+  // than a table's name). Where a note lies under the name, the name sits on a
+  // chip in the group's own colours so it stays readable.
   _drawGroupLabel(a, cull) {
     if (!a.text || !this._annoVisible(a, cull)) return;
     const { ctx, cam } = this;
+    const s = cam.scale, m = groupLabelMetrics(s);
+    const pad = m.pad / s, color = groupColor(a.color);
     ctx.save();
-    ctx.fillStyle = groupColor(a.color);
-    ctx.font = `600 ${13 / cam.scale}px ${GROUP_LABEL_FAMILY}`;
+    ctx.font = groupLabelFont(m.font / s);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    const pad = 10 / cam.scale;
-    ctx.fillText(clip(ctx, a.text, a.w - pad * 2), a.x + pad, a.y + 16 / cam.scale);
+    const text = clip(ctx, a.text, a.w - pad * 2);
+    const chip = groupLabelChip(a, ctx.measureText(text).width, s);
+    if (noteUnder(chip, this.annotations)) {
+      roundRectPath(ctx, chip.x, chip.y, chip.w, chip.h, chip.h * 0.3);
+      ctx.fillStyle = this.theme.bg;
+      ctx.fill();
+      ctx.fillStyle = hexA(color, 0.08);
+      ctx.fill();
+      ctx.strokeStyle = hexA(color, 0.7);
+      ctx.lineWidth = 1 / s;
+      ctx.stroke();
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(text, a.x + pad, a.y + m.mid / s);
     ctx.restore();
   }
 
@@ -634,19 +649,22 @@ export class Diagram {
     return onNoteHeader(note, w.x, w.y, this.cam.scale) ? note : null;
   }
 
-  // The group whose name is under the cursor. Names keep their on-screen size,
-  // so this is measured in screen pixels.
-  _groupLabelAt(sx, sy) {
+  // The group whose name is under the cursor. A name's size is set in screen
+  // pixels (groupLabelMetrics), so this is measured in screen pixels. named:
+  // only groups whose name is drawn (those are above the sticky notes; the
+  // empty strip of an unnamed group is not).
+  _groupLabelAt(sx, sy, named = false) {
     const { ctx, cam } = this;
+    const m = groupLabelMetrics(cam.scale);
     ctx.save();
-    ctx.font = GROUP_LABEL_FONT;
+    ctx.font = groupLabelFont(m.font);
     for (let i = this.annotations.length - 1; i >= 0; i--) {
       const a = this.annotations[i];
-      if (a.type !== 'group') continue;
+      if (a.type !== 'group' || (named && !a.text)) continue;
       const left = a.x * cam.scale + cam.x;
       const top = a.y * cam.scale + cam.y;
-      const width = Math.min(a.w * cam.scale, Math.max(GROUP_LABEL_MIN_W, ctx.measureText(a.text || '').width + 20));
-      if (sx >= left && sx <= left + width && sy >= top && sy <= top + GROUP_LABEL_H) {
+      const width = Math.min(a.w * cam.scale, Math.max(GROUP_LABEL_MIN_W, ctx.measureText(a.text || '').width + m.pad * 2));
+      if (sx >= left && sx <= left + width && sy >= top && sy <= top + m.height) {
         ctx.restore();
         return a;
       }
@@ -739,6 +757,12 @@ export class Diagram {
     el.style.width = Math.max(60, a.w * cam.scale) + 'px';
     el.style.height = (multiline ? a.y + a.h - top : 28) * cam.scale + 'px';
     el.style.fontSize = Math.max(9, 13 * cam.scale) + 'px';
+    if (a.type === 'group') {
+      // the name is edited at the size it is drawn, in its strip
+      const m = groupLabelMetrics(cam.scale);
+      el.style.fontSize = m.font + 'px';
+      el.style.height = m.height + 'px';
+    }
     if (a.type === 'note') {
       // the text sits where the note draws it: same font, lines and padding,
       // scaled to the zoom (very far out it stays readable instead)
@@ -1660,6 +1684,7 @@ export class Diagram {
       if (this._connectorAt(sx, sy)) c.style.cursor = 'crosshair';
       else if (this._annoChromeAt(sx, sy) || this._addButtonAt(sx, sy)) c.style.cursor = 'pointer';
       else if (this._edgeDeleteAt(sx, sy)) c.style.cursor = 'pointer';
+      else if (this._noteAt(sx, sy) && this._groupLabelAt(sx, sy, true)) c.style.cursor = 'move';   // a name above a note
       else if (this._noteHeaderAt(sx, sy)) c.style.cursor = 'move';
       else if (this._noteAt(sx, sy)) c.style.cursor = 'default';
       else if (this._edgeHandleAt(sx, sy) || this._edgeEndAt(sx, sy)) c.style.cursor = 'grab';
@@ -1831,7 +1856,13 @@ export class Diagram {
     }
     // 2) "+ add column" button under the pinned table
     if (this._addButtonAt(sx, sy)) { this.onAddColumn?.(this.pinned.key); return; }
-    // 3) a sticky note (notes sit on top). Only its header strip moves it, as
+    // 3) a group's name is drawn above the sticky notes, so a name (one that is
+    // drawn) is checked before them: pressed, it moves the group
+    if (!additive) {
+      const named = this._groupLabelAt(sx, sy, true);
+      if (named) { this._grabAnno(named, sx, sy); return; }
+    }
+    // 3a) a sticky note (notes sit on top of tables). Only its header strip moves it, as
     // only a group's name moves the group; a press on its body selects it
     // (colour dots, resize handle) and a drag there pans the view, so the
     // note stays put. Double-click anywhere on it edits the text.
@@ -1844,7 +1875,8 @@ export class Diagram {
       return;
     }
     // 3b) a group's name is the only handle that moves the group, and it is
-    // drawn above the tables, so it is checked first
+    // drawn above the tables, so it is checked first (here: an unnamed group's
+    // empty strip, which a note over it covers)
     if (!additive) {
       const groupLabel = this._groupLabelAt(sx, sy);
       if (groupLabel) { this._grabAnno(groupLabel, sx, sy); return; }
@@ -2390,7 +2422,8 @@ export class Diagram {
       return;
     }
     // a note lies over the tables, so a double-click on it edits the note
-    const anno = this._noteAt(sx, sy) || this._groupLabelAt(sx, sy);
+    // (a group's name is drawn above the notes)
+    const anno = this._groupLabelAt(sx, sy, true) || this._noteAt(sx, sy) || this._groupLabelAt(sx, sy);
     if (anno) { this.selectedAnno = anno; this._beginEditAnnotation(anno); this.markDirty(); return; }
     const target = this._editTargetAt(sx, sy);
     if (target) { this._beginEdit(target); return; }
@@ -2580,8 +2613,8 @@ export class Diagram {
       if (!Number.isFinite(t.x) || this.hidden.has(t.key)) continue;
       ctx.drawImage(this._bitmap(t), t.x, t.y, t.w, t.h);
     }
-    for (const a of this.annotations) if (a.type === 'group') this._drawGroupLabel(a, all);
     for (const a of this.annotations) if (a.type === 'note') this._drawNote(a, all);
+    for (const a of this.annotations) if (a.type === 'group') this._drawGroupLabel(a, all);
     this.ctx = saved;
     this.cam = savedCam;
     return cv.toDataURL('image/png');
