@@ -4,7 +4,8 @@
 // its file input.
 import { layout } from '/src/layout.js';
 import { countColumns } from '/src/columns.js';
-import { packGroup, segmentsCross, orderTablesInGroups } from '/src/group-layout.js';
+import { packGroup, segmentsCross, orderTablesInGroups, noteOwners, noteRow } from '/src/group-layout.js';
+import { sanitizeAnnotations } from '/src/annotations.js';
 
 const BRIDGE_URL = 'http://127.0.0.1:5199';
 const GROUP_COLORS = ['blue', 'green', 'amber', 'purple'];
@@ -238,12 +239,14 @@ function optimizeBoxes(boxes, { gap, padding, header, groupGap, keepOnEdge, orde
   const lines = lineList().filter(([a, b]) => boxOf.has(a) && boxOf.has(b));
   const offsets = new Map();
 
+  // a box with sticky notes has its own header (name + notes) and min width
   const repack = (box) => {
     box.pack = packGroup(box.order, gap);
-    box.w = box.pack.w + padding * 2;
-    box.h = box.pack.h + padding + header;
+    box.w = Math.max(box.minW ?? 0, box.pack.w + padding * 2);
+    box.h = box.pack.h + padding + (box.header ?? header);
+    box.inset = (box.w - box.pack.w) / 2;
     for (const p of box.pack.placed) {
-      offsets.set(p.table.key, [padding + p.x + p.table.w / 2, header + p.y + p.table.h / 2]);
+      offsets.set(p.table.key, [box.inset + p.x + p.table.w / 2, (box.header ?? header) + p.y + p.table.h / 2]);
     }
   };
   boxes.forEach((box) => {
@@ -394,8 +397,8 @@ function respaceBoxes(boxes, { gap, padding, header, groupGap, labelSpace }) {
     });
     box.pack = { placed };
     const contentWidth = columns.length * columnWidth + (columns.length - 1) * gap;
-    box.w = contentWidth + padding * 2;
-    box.h = tallest + padding + header;
+    box.w = Math.max(box.minW ?? 0, contentWidth + padding * 2);
+    box.h = tallest + padding + (box.header ?? header);
     if (labelSpace) {
       // Names keep their on-screen size, so they are largest at minimum zoom.
       const labelWidth = (measure.measureText(box.name).width + 20) / MIN_ZOOM;
@@ -488,6 +491,25 @@ function organize({
   if (!boxes.length) throw new Error('None of the listed tables are visible in the diagram.');
   if (ungrouped === 'hide' && rest.length) d.setTablesHidden(rest.map((t) => t.key), true);
 
+  // Sticky notes inside a group box (by their centre; the smallest box) that
+  // has the same name as a new box stay inside it: in a row at the top-left
+  // under the name, keeping their size, with the tables packed below them and
+  // the box wide enough for the row. Other notes stay where they are.
+  const oldFrames = d.annotations.filter((a) => a.type === 'group');
+  const notes = d.annotations.filter((a) => a.type === 'note');
+  const owners = noteOwners(oldFrames, notes);
+  for (const box of boxes) {
+    box.notes = notes.filter((n, i) => owners[i] >= 0 && oldFrames[owners[i]].text === box.name);
+    notes.forEach((n, i) => { if (box.notes.includes(n)) owners[i] = -1; });   // one box per note
+    if (!box.notes.length) continue;
+    box.noteStrip = noteRow(box.notes, GAP);
+    box.header = HEADER + box.noteStrip.h + GAP;
+    box.minW = box.noteStrip.w + PADDING * 2;
+    box.w = Math.max(box.w, box.minW);
+    box.h = box.pack.h + PADDING + box.header;
+    box.inset = (box.w - box.pack.w) / 2;
+  }
+
   // Table order inside the boxes: the fewest line crossings (centre to centre,
   // lines to other boxes included), unless the arrangement is kept.
   let tableOrder = null;
@@ -530,10 +552,16 @@ function organize({
   }
 
   const stamp = Date.now().toString(36);
+  let notesKept = 0;
   const frames = boxes.map((box, index) => {
     for (const p of box.pack.placed) {
       p.table.x = box.x + (box.inset ?? PADDING) + p.x;
-      p.table.y = box.y + HEADER + p.y;
+      p.table.y = box.y + (box.header ?? HEADER) + p.y;
+    }
+    for (const { note, dx } of box.noteStrip?.notes || []) {
+      note.x = Math.round(box.x + PADDING + dx);
+      note.y = Math.round(box.y + HEADER);
+      notesKept++;
     }
     return { id: `mcp-${stamp}-${index}`, type: 'group', x: box.x, y: box.y, w: box.w, h: box.h, text: box.name, color: box.color };
   });
@@ -542,7 +570,8 @@ function organize({
   d.fit();
   changed();
   return {
-    groups: boxes.map((b) => ({ name: b.name, tables: b.tables.length })),
+    groups: boxes.map((b) => ({ name: b.name, tables: b.tables.length, ...(b.notes?.length ? { notes: b.notes.length } : {}) })),
+    notes_kept_in_groups: notesKept,
     unknown_tables: unknown,
     listed_twice: duplicates,
     ...(tableOrder ? { table_order_crossings: { before: tableOrder.before, after: tableOrder.after } } : {}),
@@ -779,12 +808,13 @@ const OPS = {
   annotations: ({ annotations }) => {
     const d = diagram();
     const stamp = Date.now().toString(36);
-    d.setAnnotations(annotations.map((a, i) => ({
+    // checked as a loaded file is: named or hex colours for groups and notes
+    d.setAnnotations(sanitizeAnnotations(annotations.map((a, i) => ({
       text: '',
       color: a.type === 'group' ? 'blue' : 'yellow',
       ...a,
       id: a.id ?? `mcp-${stamp}-${i}`,
-    })));
+    }))));
     changed();
     return summary();
   },
@@ -843,3 +873,6 @@ async function start() {
 }
 
 start();
+
+// for the tests (test/note-groups.test.mjs), which run the commands in Node
+export { OPS };

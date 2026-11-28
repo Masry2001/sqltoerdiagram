@@ -2,7 +2,7 @@
 // the render loop, edge routing and export. Renders only when dirty and only
 // what is on screen.
 import { THEMES, rasterizeTable, columnY, measureTable, ROW_H, HEADER_H } from './renderer.js';
-import { NOTE_COLORS, GROUP_COLORS, NOTE_ORDER, GROUP_ORDER, makeAnnotation, groupColor, isHexColor, NOTE_FONT, NOTE_LINE, NOTE_PAD, NOTE_FONT_CSS, noteTextLayout, noteTextAsBars } from './annotations.js';
+import { GROUP_COLORS, NOTE_ORDER, GROUP_ORDER, makeAnnotation, groupColor, isHexColor, NOTE_FONT, NOTE_LINE, NOTE_PAD, NOTE_HEADER, NOTE_FONT_CSS, noteTextLayout, noteTextAsBars, noteColors, onNoteHeader, notesInGroup } from './annotations.js';
 import { relationCardinality } from './cardinality.js';
 import { columnLines, countColumns } from './columns.js';
 import { inferLinks as inferLinksCore } from './infer-links.js';
@@ -448,7 +448,7 @@ export class Diagram {
   _drawNote(a, cull) {
     if (!this._annoVisible(a, cull)) return;
     const { ctx, cam } = this;
-    const c = NOTE_COLORS[a.color] || NOTE_COLORS.yellow;
+    const c = noteColors(a.color);
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.25)';
     ctx.shadowBlur = 12;
@@ -461,7 +461,18 @@ export class Diagram {
     ctx.save();
     roundRectPath(ctx, a.x, a.y, a.w, a.h, 8);
     ctx.clip();
+    // the header strip (the note's handle), with a small grip in the middle
+    const hh = Math.min(NOTE_HEADER, a.h);
+    ctx.fillStyle = c.header;
+    ctx.fillRect(a.x, a.y, a.w, hh);
     ctx.fillStyle = c.text;
+    ctx.globalAlpha = 0.35;
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.arc(a.x + a.w / 2 + i * 6, a.y + hh / 2, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
     ctx.font = NOTE_FONT_CSS;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
@@ -563,13 +574,14 @@ export class Diagram {
     const order = a.type === 'group' ? GROUP_ORDER : NOTE_ORDER;
     const colors = order.map((key, i) => ({
       key, cx: a.x + r + i * gap, cy: y, r,
-      fill: a.type === 'group' ? GROUP_COLORS[key] : NOTE_COLORS[key].fill,
+      fill: a.type === 'group' ? GROUP_COLORS[key] : noteColors(key).fill,
       active: a.color === key,
     }));
-    // groups get a fifth dot that opens a picker for any colour
-    const custom = a.type === 'group'
-      ? { cx: a.x + r + order.length * gap, cy: y, r, active: isHexColor(a.color), fill: groupColor(a.color) }
-      : null;
+    // a fifth dot opens a picker for any colour (groups and notes alike)
+    const custom = {
+      cx: a.x + r + order.length * gap, cy: y, r, active: isHexColor(a.color),
+      fill: a.type === 'group' ? groupColor(a.color) : noteColors(a.color).fill,
+    };
     const del = { cx: a.x + a.w - r, cy: y, r };
     const hs = 9 / s;
     const resize = { x: a.x + a.w - hs, y: a.y + a.h - hs, w: hs, h: hs };
@@ -611,6 +623,15 @@ export class Diagram {
       if (a.type === 'note' && inside(w, a)) return a;
     }
     return null;
+  }
+
+  // The note whose header strip is under the cursor (the topmost note there,
+  // so a note on top of another's header wins), or null.
+  _noteHeaderAt(sx, sy) {
+    const note = this._noteAt(sx, sy);
+    if (!note) return null;
+    const w = this.screenToWorld(sx, sy);
+    return onNoteHeader(note, w.x, w.y, this.cam.scale) ? note : null;
   }
 
   // The group whose name is under the cursor. Names keep their on-screen size,
@@ -662,18 +683,27 @@ export class Diagram {
       && inside({ x: t.x + t.w / 2, y: t.y + t.h / 2 }, a));
   }
 
-  // select an annotation, bring it to front and start dragging it
-  _grabAnno(a, sx, sy) {
-    const w = this.screenToWorld(sx, sy);
+  // select an annotation and bring it to front
+  _selectAnno(a) {
     this.selectedAnno = a;
     this.pinned = null; this.pinnedKeys = null;
     const ai = this.annotations.indexOf(a);
     this.annotations.splice(ai, 1); this.annotations.push(a);
+    this.markDirty();
+  }
+
+  // select an annotation, bring it to front and start dragging it. A group
+  // takes along the tables and sticky notes whose centre is inside its box.
+  _grabAnno(a, sx, sy) {
+    const w = this.screenToWorld(sx, sy);
+    this._selectAnno(a);
     const tables = a.type === 'group'
       ? this._tablesInGroup(a).map((t) => ({ t, x0: t.x, y0: t.y }))
       : [];
-    this.annoDrag = { a, dx: w.x - a.x, dy: w.y - a.y, x0: a.x, y0: a.y, tables, moved: false };
-    this.markDirty();
+    const notes = a.type === 'group'
+      ? notesInGroup(a, this.annotations).map((n) => ({ n, x0: n.x, y0: n.y }))
+      : [];
+    this.annoDrag = { a, dx: w.x - a.x, dy: w.y - a.y, x0: a.x, y0: a.y, tables, notes, moved: false };
   }
 
   // hit-test the selected annotation's chrome; returns an action or null
@@ -703,9 +733,11 @@ export class Diagram {
     el.className = 'inline-edit anno-edit';
     el.value = a.text || '';
     el.style.left = (a.x * cam.scale + cam.x) + 'px';
-    el.style.top = (a.y * cam.scale + cam.y) + 'px';
+    // a note is edited in its body, under the header strip
+    const top = multiline ? a.y + NOTE_HEADER : a.y;
+    el.style.top = (top * cam.scale + cam.y) + 'px';
     el.style.width = Math.max(60, a.w * cam.scale) + 'px';
-    el.style.height = (multiline ? a.h : 28) * cam.scale + 'px';
+    el.style.height = (multiline ? a.y + a.h - top : 28) * cam.scale + 'px';
     el.style.fontSize = Math.max(9, 13 * cam.scale) + 'px';
     if (a.type === 'note') {
       // the text sits where the note draws it: same font, lines and padding,
@@ -717,7 +749,7 @@ export class Diagram {
       el.style.padding = Math.max(0, NOTE_PAD * k - 2) + 'px';     // less the 2 px border
       el.style.boxSizing = 'border-box';
       // edit on the note's own colour so text stays readable in dark mode
-      const c = NOTE_COLORS[a.color] || NOTE_COLORS.yellow;
+      const c = noteColors(a.color);
       el.style.background = c.fill;
       el.style.color = c.text;
       el.style.caretColor = c.text;
@@ -1628,7 +1660,9 @@ export class Diagram {
       if (this._connectorAt(sx, sy)) c.style.cursor = 'crosshair';
       else if (this._annoChromeAt(sx, sy) || this._addButtonAt(sx, sy)) c.style.cursor = 'pointer';
       else if (this._edgeDeleteAt(sx, sy)) c.style.cursor = 'pointer';
-      else if (this._edgeHandleAt(sx, sy) || this._edgeEndAt(sx, sy) || this._noteAt(sx, sy)) c.style.cursor = 'grab';
+      else if (this._noteHeaderAt(sx, sy)) c.style.cursor = 'move';
+      else if (this._noteAt(sx, sy)) c.style.cursor = 'default';
+      else if (this._edgeHandleAt(sx, sy) || this._edgeEndAt(sx, sy)) c.style.cursor = 'grab';
       else if (this._edgeSegmentAt(sx, sy)) c.style.cursor = this._edgeSegmentAt(sx, sy).horizontal ? 'ns-resize' : 'ew-resize';
       else if (this._groupLabelAt(sx, sy)) c.style.cursor = 'move';
       else if (t) c.style.cursor = 'grab';
@@ -1755,7 +1789,9 @@ export class Diagram {
       };
       return;
     }
-    const endHit = this._edgeEndAt(sx, sy);
+    // a sticky note lies over the lines: on a note, its end and segments are not grabbed
+    const underNote = !!this._noteAt(sx, sy);
+    const endHit = !underNote && this._edgeEndAt(sx, sy);
     if (endHit) {
       // a straight line is drawn as a simple right angle while its end moves,
       // then re-routed when it's dropped
@@ -1764,7 +1800,7 @@ export class Diagram {
       this.edgeEndDrag = { id: endHit.seg.id, end: endHit.end, tableKey: endHit.tableKey, moved: false, savedPath };
       return;
     }
-    const segHit = this._edgeSegmentAt(sx, sy);
+    const segHit = !underNote && this._edgeSegmentAt(sx, sy);
     if (segHit) {
       // a straight line's segment: dragged sideways, it shapes the line by hand
       this.segDrag = { id: segHit.seg.id, index: segHit.index, horizontal: segHit.horizontal,
@@ -1795,9 +1831,18 @@ export class Diagram {
     }
     // 2) "+ add column" button under the pinned table
     if (this._addButtonAt(sx, sy)) { this.onAddColumn?.(this.pinned.key); return; }
-    // 3) a sticky note (notes sit on top, grabbable anywhere)
+    // 3) a sticky note (notes sit on top). Only its header strip moves it, as
+    // only a group's name moves the group; a press on its body selects it
+    // (colour dots, resize handle) and a drag there pans the view, so the
+    // note stays put. Double-click anywhere on it edits the text.
     const note = this._noteAt(sx, sy);
-    if (note) { this._grabAnno(note, sx, sy); return; }
+    if (note) {
+      if (this._noteHeaderAt(sx, sy) === note) { this._grabAnno(note, sx, sy); return; }
+      this._selectAnno(note);
+      if (additive) { const w = this.screenToWorld(sx, sy); this.marquee = { ax: w.x, ay: w.y, x: w.x, y: w.y }; }
+      else this.pan = { sx, sy, camx: this.cam.x, camy: this.cam.y, moved: false };
+      return;
+    }
     // 3b) a group's name is the only handle that moves the group, and it is
     // drawn above the tables, so it is checked first
     if (!additive) {
@@ -1943,6 +1988,10 @@ export class Diagram {
         item.t.x = item.x0 + moveX;
         item.t.y = item.y0 + moveY;
       }
+      for (const item of this.annoDrag.notes || []) {
+        item.n.x = item.x0 + moveX;
+        item.n.y = item.y0 + moveY;
+      }
       this.annoDrag.moved = true;
       this.markDirty();
       if (this.annoDrag.tables.length) this._scheduleLiveRoute();
@@ -2046,9 +2095,11 @@ export class Diagram {
                     (this.annoDrag && this.annoDrag.moved) || (this.annoResize && this.annoResize.moved);
     // tables moved (one table, or a group dragged by its name): re-route lines
     this._linesAfterMove(movedKeys, livePaths);
-    // a sticky note moved or resized: straight lines it now covers go around it
+    // a sticky note moved or resized (or carried by its group): straight
+    // lines it now covers go around it
     const note = (this.annoDrag?.moved && this.annoDrag.a) || (this.annoResize?.moved && this.annoResize.a);
-    if (note?.type === 'note' && !movedKeys.size) this.rerouteStraight();
+    const carried = this.annoDrag?.moved && this.annoDrag.notes?.length;
+    if ((note?.type === 'note' || carried) && !movedKeys.size) this.rerouteStraight();
     this.drag = null;
     this.pan = null;
     this.annoDrag = null;
@@ -2197,6 +2248,7 @@ export class Diagram {
   // ---- manual links ----
   // a connector dot under the cursor (to start a link), or null
   _connectorAt(sx, sy) {
+    if (this._noteAt(sx, sy)) return null;          // a sticky note covers the dots under it
     const w = this.screenToWorld(sx, sy);
     const r = 7 / this.cam.scale;
     for (let i = this.model.tables.length - 1; i >= 0; i--) {
@@ -2321,14 +2373,15 @@ export class Diagram {
       this.onLayoutChange?.();
       return;
     }
-    const endHit = this._edgeEndAt(sx, sy);
+    const underNote = !!this._noteAt(sx, sy);     // a note lies over the lines
+    const endHit = !underNote && this._edgeEndAt(sx, sy);
     if (endHit) {                                 // double-click an end to make it automatic again
       this._clearEdgeAnchor(endHit.seg.id, endHit.end);
       this.markDirty();
       this.onLayoutChange?.();
       return;
     }
-    const segHit = this._edgeSegmentAt(sx, sy);
+    const segHit = !underNote && this._edgeSegmentAt(sx, sy);
     if (segHit && this.edgePaths[segHit.seg.id]?.hand) {   // double-click a shaped line to route it automatically again
       delete this.edgePaths[segHit.seg.id];
       this.markDirty();
@@ -2336,8 +2389,8 @@ export class Diagram {
       this.rerouteStraight();
       return;
     }
-    const t = this.tableAt(sx, sy);
-    const anno = (!t && this._noteAt(sx, sy)) || this._groupLabelAt(sx, sy);
+    // a note lies over the tables, so a double-click on it edits the note
+    const anno = this._noteAt(sx, sy) || this._groupLabelAt(sx, sy);
     if (anno) { this.selectedAnno = anno; this._beginEditAnnotation(anno); this.markDirty(); return; }
     const target = this._editTargetAt(sx, sy);
     if (target) { this._beginEdit(target); return; }

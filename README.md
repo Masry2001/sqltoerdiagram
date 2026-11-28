@@ -53,12 +53,15 @@ Details are in [MCP](#mcp) below.
   its manual links, so each one can be removed on its own.
 - **Arrange ▾ → Arrange inside groups**: re-packs the tables inside each group
   box in the order that makes lines cross least, and keeps the groups where
-  they are. A diagram without groups is arranged as one group. The spacing of
+  they are. A diagram without groups is arranged as one group. A sticky note
+  inside a group stays inside it, at the top-left under the name, with the
+  tables packed below it (the box grows to fit). The spacing of
   straight lines (between lines, from group edges, around tables) is set
   through the MCP server and saved with the diagram.
 - **Groups**: the group name is always drawn on top. A group moves only when you
-  drag its name, and its tables move with it. The fifth colour dot opens a picker
-  for any hex colour.
+  drag its name, and its tables and sticky notes move with it (those whose
+  centre is inside the box). The fifth colour dot opens a picker for any hex
+  colour.
 - **My diagrams**: keep several diagrams in the browser. The button next to the
   logo shows the open diagram's name; its menu lists your diagrams (click one to
   open it, ✕ to delete it) and has **New diagram**, **Rename…** (or double-click
@@ -123,9 +126,11 @@ leaving your browser.
 ### Annotate
 
 - A bottom-left palette adds **sticky notes** and **group boxes** to label and cluster
-  sections. Drag to move, drag the corner to resize, double-click to edit text, click
-  to select (colour swatches + delete), or press Delete. They're part of the diagram —
-  included in saves, share links, and PNG/SVG exports.
+  sections. Drag a note by its header strip (a group by its name) to move it, drag
+  the corner to resize, double-click to edit text, click to select (colour swatches,
+  a fifth dot for any colour, and delete), or press Delete. A note in any colour is
+  drawn as a light tint of it with dark text, on both themes. They're part of the
+  diagram — included in saves, share links, and PNG/SVG exports.
 
 ### Save, share & export
 

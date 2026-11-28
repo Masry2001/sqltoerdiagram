@@ -4,6 +4,34 @@
 //
 // Pure functions: no DOM, so they can be tested in Node.
 import { autoLineGap } from './orthogonal-router.js';
+import { centreInside } from './annotations.js';
+
+// ---- sticky notes inside group boxes ----
+// A note belongs to the smallest group box that holds its centre (the rule
+// tables follow), and moves with that box. When a box's tables are packed,
+// its notes sit in one row at the top-left, under the group's name, keeping
+// their size; the tables are packed below them and the box grows to fit (it
+// gets wide enough for the row of notes, too).
+
+// The group box each note belongs to: [frame index or -1], one per note.
+export function noteOwners(frames, notes) {
+  return notes.map((n) => {
+    let best = -1;
+    frames.forEach((f, i) => {
+      if (centreInside(n, f) && (best < 0 || f.w * f.h < frames[best].w * frames[best].h)) best = i;
+    });
+    return best;
+  });
+}
+
+// A box's notes in one row, left to right in their current order across the
+// box: { notes: [{ note, dx }], w, h } (w, h: the size of the row).
+export function noteRow(notes, gap) {
+  const sorted = [...notes].sort((a, b) => a.x - b.x || a.y - b.y);
+  let x = 0;
+  const placed = sorted.map((note) => { const dx = x; x += note.w + gap; return { note, dx }; });
+  return { notes: placed, w: Math.max(0, x - gap), h: Math.max(0, ...sorted.map((n) => n.h)) };
+}
 
 // Packs tables into columns, each new table going to the shortest column.
 export function packGroup(tables, gap) {
@@ -179,16 +207,19 @@ export function orderTablesInGroups(boxes, lines, { gap, padding, header, place 
 // between boxes stays as it was.
 // Without group boxes, every table is in one group (with no box drawn): the
 // tables are packed from the diagram's top-left corner.
+// notes: sticky notes [{x, y, w, h}]. A note that belongs to a box with tables
+// goes to the top-left of the box, under its name (see noteRow), and the
+// tables are packed below it; a note in a box without tables moves as far as
+// its box; notes outside every box stay where they are.
 // frames: group boxes [{x, y, w, h, ...}]; tables: visible tables [{key, x, y, w, h}];
 // lines: [[keyA, keyB]]; gap: space between tables (default: the usual space
 // between tables inside the groups now).
-// Returns { positions: {key: {x, y}}, frames: [frame with new x, y, w, h], before, after }
+// Returns { positions: {key: {x, y}}, frames: [frame with new x, y, w, h],
+//   notes: [{x, y} or null (stays)], one per note, notesKept, before, after }
 // (before / after: crossings of the lines between table centres).
-export function arrangeInGroups(frames, tables, lines, { gap = null, timeLimit = 1500 } = {}) {
-  const contains = (f, t) => {
-    const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
-    return cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h;
-  };
+export function arrangeInGroups(frames, tables, lines, { gap = null, timeLimit = 1500, notes = [] } = {}) {
+  const contains = (f, t) => centreInside(t, f);
+  const unmoved = () => notes.map(() => null);
   const whole = !frames.length && tables.length > 0;
   if (whole) {
     const x0 = Math.min(...tables.map((t) => t.x)), y0 = Math.min(...tables.map((t) => t.y));
@@ -206,16 +237,28 @@ export function arrangeInGroups(frames, tables, lines, { gap = null, timeLimit =
   const known = new Set(tables.map((t) => t.key));
   const shown = lines.filter(([a, b]) => a !== b && known.has(a) && known.has(b));
   const before = countCentreCrossings(shown, (k) => start.get(k));
-  if (!filled.length) return { positions: {}, frames: frames.map((f) => ({ ...f })), before, after: before };
+  if (!filled.length) return { positions: {}, frames: frames.map((f) => ({ ...f })), notes: unmoved(), notesKept: 0, before, after: before };
 
   const usual = Math.round(autoLineGap(grouped) * 3);
   gap = Math.max(16, Number.isFinite(+gap) && gap != null ? +gap : usual || 36);
+  const owners = whole ? notes.map(() => -1) : noteOwners(frames, notes);
+  boxes.forEach((box, i) => { box.notes = notes.filter((n, j) => owners[j] === i); });
   for (const box of filled) {
     // reading order to start from: columns left to right, each top to bottom
     box.order.sort((a, b) => (Math.abs(a.x - b.x) > 10 ? a.x - b.x : a.y - b.y));
     box.padding = Math.max(16, Math.min(...box.order.map((t) => t.x - box.frame.x)));
-    box.header = Math.max(32, Math.min(...box.order.map((t) => t.y - box.frame.y)));
+    // the space for the group's name: above the highest table or note
+    const tops = [...box.order, ...box.notes].map((t) => t.y - box.frame.y);
+    box.label = Math.max(32, Math.min(...tops));
+    box.header = box.label;
     box.minW = whole ? 0 : box.frame.w;
+    if (box.notes.length) {
+      // the notes in a row under the name, the tables below them
+      box.noteStrip = noteRow(box.notes, gap);
+      box.notePad = Math.max(16, Math.min(36, ...box.notes.map((n) => n.x - box.frame.x)));
+      box.header = box.label + box.noteStrip.h + gap;
+      box.minW = Math.max(box.minW, box.noteStrip.w + box.notePad * 2);
+    }
   }
 
   // boxes push the ones below and beside them, keeping the old spaces
@@ -245,9 +288,25 @@ export function arrangeInGroups(frames, tables, lines, { gap = null, timeLimit =
   }
   const end = new Map(start);
   for (const t of tables) if (positions[t.key]) end.set(t.key, [positions[t.key].x + t.w / 2, positions[t.key].y + t.h / 2]);
+  // notes: to the top of a box with tables, or along with a box without
+  const notePos = unmoved();
+  let notesKept = 0;
+  for (const box of boxes) {
+    if (box.noteStrip) {
+      for (const { note, dx } of box.noteStrip.notes) {
+        notePos[notes.indexOf(note)] = { x: Math.round(box.x + box.notePad + dx), y: Math.round(box.y + box.label) };
+        notesKept++;
+      }
+    } else {
+      const mx = Math.round(box.x) - box.frame.x, my = Math.round(box.y) - box.frame.y;
+      if (mx || my) for (const note of box.notes) notePos[notes.indexOf(note)] = { x: note.x + mx, y: note.y + my };
+    }
+  }
   return {
     positions,
     frames: whole ? [] : boxes.map((b) => ({ ...b.frame, x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) })),
+    notes: notePos,
+    notesKept,
     before,
     after: countCentreCrossings(shown, (k) => end.get(k)),
     gap,

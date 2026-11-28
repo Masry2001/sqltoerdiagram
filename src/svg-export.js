@@ -1,6 +1,6 @@
 // Build a standalone SVG string of the current diagram (vector, theme-aware).
 import { THEMES, columnY, ROW_H, HEADER_H } from './renderer.js';
-import { NOTE_COLORS, groupColor, NOTE_FONT, NOTE_PAD, noteTextLayout } from './annotations.js';
+import { groupColor, noteColors, NOTE_FONT, NOTE_PAD, NOTE_HEADER, noteTextLayout } from './annotations.js';
 import { relationCardinality } from './cardinality.js';
 import { routeEdges } from './edge-routing.js';
 import { pathStillFits, elbowPath, pathJumps, JUMP_RADIUS, separateOverlaps } from './orthogonal-router.js';
@@ -158,8 +158,11 @@ export function exportSVG(model, themeName, annotations = [], hidden = null, edg
   // sticky notes (front)
   for (const a of annotations) {
     if (a.type !== 'note') continue;
-    const c = NOTE_COLORS[a.color] || NOTE_COLORS.yellow;
+    const c = noteColors(a.color);
     parts.push(`<rect x="${a.x}" y="${a.y}" width="${a.w}" height="${a.h}" rx="8" fill="${c.fill}"/>`);
+    // the header strip: rounded at the top like the note, square at the bottom
+    const r = 8, hh = Math.min(NOTE_HEADER, a.h), x1 = a.x + a.w;
+    parts.push(`<path class="note-header" d="M${a.x},${a.y + hh}V${a.y + r}A${r},${r} 0 0 1 ${a.x + r},${a.y}H${x1 - r}A${r},${r} 0 0 1 ${x1},${a.y + r}V${a.y + hh}Z" fill="${c.header}"/>`);
     if (a.text) {
       // laid out as on the canvas (world units; lines past the bottom are cut)
       const maxChars = Math.max(4, Math.floor((a.w - NOTE_PAD * 2) / 7));

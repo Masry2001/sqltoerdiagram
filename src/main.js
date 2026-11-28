@@ -10,7 +10,7 @@ import { createVisualEditor } from './visual-editor.js';
 import { DIALECTS, DEFAULT_DIALECT } from './dialects.js';
 import { highlightSQL } from './highlight.js';
 import { encodeShare, decodeShare } from './share.js';
-import { sanitizeAnnotations, groupColor } from './annotations.js';
+import { sanitizeAnnotations, groupColor, noteColorValue } from './annotations.js';
 import { EXAMPLE_SQL } from './examples.js';
 import { createStore, hashText } from './store.js';
 import { countColumns } from './columns.js';
@@ -688,26 +688,31 @@ $('btn-arrange').addEventListener('click', (e) => {
 // makes relation lines cross least; the boxes stay where they are (a box that
 // grows or shrinks moves its neighbours, keeping the space between boxes).
 // Tables outside every box stay put; a diagram without groups is arranged as
-// one group. One Ctrl+Z undoes it, lines included.
+// one group. A sticky note inside a box (by its centre) stays inside it, at the
+// top-left under the name, with the tables packed below it; notes outside
+// every box stay put. One Ctrl+Z undoes it, lines included.
 function arrangeInsideGroups() {
   arrangeMenu.hidden = true;
   const frames = diagram.annotations.filter((a) => a.type === 'group');
+  const notes = diagram.annotations.filter((a) => a.type === 'note');
   const visible = diagram.model.tables.filter((t) => Number.isFinite(t.x) && !diagram.hidden.has(t.key));
   const lines = [
     ...diagram.model.relations.map((r) => [r.fromTable.toLowerCase(), r.toTable.toLowerCase()]),
     ...diagram.manualLinks.map((l) => [l.from.table, l.to.table]),
   ];
-  const result = arrangeInGroups(frames, visible, lines);
+  const result = arrangeInGroups(frames, visible, lines, { notes });
   for (const t of visible) {
     const p = result.positions[t.key];
     if (p) { t.x = p.x; t.y = p.y; }
   }
   const moved = new Map(frames.map((f, i) => [f, result.frames[i]]));
+  notes.forEach((n, i) => { if (result.notes[i]) moved.set(n, { ...n, ...result.notes[i] }); });
   diagram.setAnnotations(diagram.annotations.map((a) => moved.get(a) ?? a));
   diagram._tmapDirty = true;
   diagram.markDirty();
   saveLayout();
-  statusEl.textContent = `Arranged ${frames.length ? 'inside groups' : 'as one group'} · line crossings ${result.before} → ${result.after}`;
+  const kept = result.notesKept ? ` · ${result.notesKept} note${result.notesKept === 1 ? '' : 's'} kept in groups` : '';
+  statusEl.textContent = `Arranged ${frames.length ? 'inside groups' : 'as one group'} · line crossings ${result.before} → ${result.after}${kept}`;
   statusEl.className = 'status';
   if (lineStyle === 'straight') straightenLines({ auto: true });   // joins this undo step
 }
@@ -1219,19 +1224,20 @@ window.addEventListener('mouseup', () => {
 window.addEventListener('resize', () => diagram.resize());
 
 // keyboard shortcuts
-// A group's fifth colour dot opens the browser's colour picker, which accepts
-// any colour, including a typed hex code. The change is previewed live and
+// The fifth colour dot of a group or sticky note opens the browser's colour
+// picker, which accepts any colour, including a typed hex code (a note is drawn
+// in a light tint of it, with dark text). The change is previewed live and
 // saved (and undoable) once the picker commits it.
 const groupColorInput = document.createElement('input');
 groupColorInput.type = 'color';
 groupColorInput.className = 'group-color-input';
-groupColorInput.setAttribute('aria-label', 'Group colour');
+groupColorInput.setAttribute('aria-label', 'Colour');
 groupColorInput.tabIndex = -1;
 canvas.parentElement.appendChild(groupColorInput);
 let colorTarget = null;
-diagram.onPickColor = (group, sx, sy) => {
-  colorTarget = group;
-  groupColorInput.value = groupColor(group.color);
+diagram.onPickColor = (anno, sx, sy) => {
+  colorTarget = anno;
+  groupColorInput.value = anno.type === 'note' ? noteColorValue(anno.color) : groupColor(anno.color);
   groupColorInput.style.left = `${sx}px`;
   groupColorInput.style.top = `${sy}px`;
   try { groupColorInput.showPicker(); } catch { groupColorInput.click(); }

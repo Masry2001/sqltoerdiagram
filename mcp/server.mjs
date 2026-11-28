@@ -232,7 +232,7 @@ const TOOLS = [
   },
   {
     name: 'diagram_organize_groups',
-    description: 'Organize tables into labelled group boxes, for example by business domain. Tables are packed inside each box, ordered so relation lines (including lines to other boxes) cross as little as possible; boxes follow the order given, left to right then down. Replaces existing group boxes and keeps sticky notes.',
+    description: 'Organize tables into labelled group boxes, for example by business domain. Tables are packed inside each box, ordered so relation lines (including lines to other boxes) cross as little as possible; boxes follow the order given, left to right then down. Replaces existing group boxes and keeps sticky notes. A note inside an old box (by its centre) with the same name as a new box stays inside it, at the top-left under the name with its size kept, and the tables are packed below it (reports notes_kept_in_groups); other notes stay where they are.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -361,7 +361,7 @@ const TOOLS = [
   },
   {
     name: 'diagram_set_annotations',
-    description: 'Replace all group boxes and sticky notes. Read the current ones with diagram_get first to keep them.',
+    description: 'Replace all group boxes and sticky notes. Read the current ones with diagram_get first to keep them. A note whose centre is inside a group box belongs to that group and moves with it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -373,7 +373,7 @@ const TOOLS = [
               id: { type: 'string' },
               type: { type: 'string', enum: ['group', 'note'] },
               text: { type: 'string' },
-              color: { type: 'string', description: 'Groups: blue, green, amber, purple or a hex colour. Notes: yellow, blue, green or pink.' },
+              color: { type: 'string', description: 'Groups: blue, green, amber, purple or a hex colour. Notes: yellow, blue, green, pink or a hex colour (drawn as a light tint with dark text).' },
               x: { type: 'number' },
               y: { type: 'number' },
               w: { type: 'number' },

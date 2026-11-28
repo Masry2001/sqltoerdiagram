@@ -1,6 +1,6 @@
 // Tests for sticky notes: text in world units, and straight lines going
 // around notes. Run: node test/notes.test.mjs
-import { noteTextLayout, noteTextAsBars, NOTE_FONT, NOTE_LINE, NOTE_PAD } from '../src/annotations.js';
+import { noteTextLayout, noteTextAsBars, NOTE_FONT, NOTE_LINE, NOTE_PAD, NOTE_HEADER } from '../src/annotations.js';
 import { routeStraight, routeStraightTidy, routeMoved, pathUnderTables } from '../src/orthogonal-router.js';
 import { exportSVG } from '../src/svg-export.js';
 import { parseSchema } from '../src/parse.js';
@@ -15,10 +15,11 @@ const ok = (cond, msg) => { if (cond) { pass++; } else { fail++; console.error('
   const note = { x: 100, y: 200, w: 300, h: 120 };
   const lines = Array.from({ length: 25 }, (_, i) => ({ text: 'line ' + i, w: 40 }));
   const placed = noteTextLayout(note, lines);
-  ok(placed[0].x === 110 && placed[0].y === 210, 'the first line starts at the padding, in world units');
-  ok(placed.every((l, i) => l.y === 210 + i * 17), 'lines are 17 world units apart');
-  ok(placed.length === 6 && placed.at(-1).y <= note.y + note.h - NOTE_PAD, 'lines past the bottom are left out');
-  const tall = noteTextLayout({ ...note, h: 25 * 17 + 20 }, lines);
+  const top = 200 + NOTE_HEADER + NOTE_PAD;
+  ok(placed[0].x === 110 && placed[0].y === top, 'the first line starts under the header strip, at the padding, in world units');
+  ok(placed.every((l, i) => l.y === top + i * 17), 'lines are 17 world units apart');
+  ok(placed.length === 5 && placed.at(-1).y <= note.y + note.h - NOTE_PAD, 'lines past the bottom are left out');
+  const tall = noteTextLayout({ ...note, h: 25 * 17 + 20 + NOTE_HEADER }, lines);
   ok(tall.length === 25, 'a note tall enough shows all 25 lines');
   ok(!noteTextAsBars(1) && !noteTextAsBars(0.4), 'readable text is drawn as text');
   ok(noteTextAsBars(0.2), 'far out, text too small to read is drawn as bars');
@@ -31,8 +32,8 @@ const ok = (cond, msg) => { if (cond) { pass++; } else { fail++; console.error('
   const text = Array.from({ length: 10 }, (_, i) => 'Note line ' + i).join('\n');
   const svg = exportSVG(model, 'light', [{ id: 'n1', type: 'note', x: 500, y: 40, w: 260, h: 100, text, color: 'yellow' }]);
   const ys = [...svg.matchAll(/<tspan x="510" y="([\d.]+)">Note line/g)].map((m) => +m[1]);
-  ok(ys.length === 5, 'SVG: lines past the bottom of the note are cut, as on the canvas');
-  ok(ys.every((y, i) => y === 40 + NOTE_PAD + NOTE_FONT - 1 + i * NOTE_LINE), 'SVG: same line positions as before (world units)');
+  ok(ys.length === 4, 'SVG: lines past the bottom of the note are cut, as on the canvas');
+  ok(ys.every((y, i) => y === 40 + NOTE_HEADER + NOTE_PAD + NOTE_FONT - 1 + i * NOTE_LINE), 'SVG: same line positions as the canvas (under the header, world units)');
   ok(svg.includes(`font-size="${NOTE_FONT}"`), 'SVG: 13 px note text');
 }
 

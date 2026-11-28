@@ -32,7 +32,9 @@ must be running and open before any tool except `diagram_status` will work.
      every table in a group, or set `ungrouped` to `group` / `hide` / `leave`.
      Add `optimize_lines: true` to shorten relation lines. Tables inside each
      box are ordered so lines cross as little as possible (`order_tables`,
-     on by default).
+     on by default). A sticky note inside an old box (by its centre) with the
+     same name as a new box stays inside it, at the top under the name, and
+     the tables go below it (`notes_kept_in_groups` in the result).
 3. **Tidy lines**: `diagram_arrange_lines_straight` for right-angle lines. Run
    this after moving tables.
    Straight lines take `line_gap` (space between parallel lines),
@@ -47,6 +49,8 @@ must be running and open before any tool except `diagram_status` will work.
 
 - Read before you replace: `diagram_set_annotations` replaces **all** group boxes
   and sticky notes. Call `diagram_get` first and send back the ones to keep.
+  Notes and groups take a named colour or any hex colour (`#e05a9b`). A note
+  whose centre is inside a group box belongs to that group and moves with it.
 - Manual links vs foreign keys: `diagram_add_links` / `diagram_remove_links` only
   touch dashed manual links. Foreign keys come from the SQL; change the SQL to
   change them.
